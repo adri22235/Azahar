@@ -64,9 +64,21 @@ public:
     bool game_loaded = false;
     bool first_run_loop = true;
     struct retro_hw_render_callback hw_render{};
+
+    struct MemoryMapEntry {
+        VAddr base = 0;
+        u32 size = 0;
+        const u8* ptr = nullptr;
+        uint64_t flags = 0;
+
+        bool operator==(const MemoryMapEntry&) const = default;
+    };
+    std::vector<MemoryMapEntry> memory_map_snapshot;
 };
 
 CitraLibRetro* emu_instance;
+
+static void setup_memory_maps();
 
 void retro_init() {
     emu_instance = new CitraLibRetro();
@@ -314,6 +326,29 @@ void retro_run() {
             LibRetro::DisplayMessage(msg.c_str());
         }
     }
+
+    setup_memory_maps();
+}
+
+static uint64_t get_memory_region_flags(const Kernel::VirtualMemoryArea& vma) {
+    if (vma.type != Kernel::VMAType::BackingMemory || vma.size == 0 || !vma.backing_memory) {
+        return 0;
+    }
+
+    if (vma.base >= Memory::HEAP_VADDR && vma.base < Memory::HEAP_VADDR_END) {
+        return RETRO_MEMDESC_SYSTEM_RAM;
+    }
+    if (vma.base >= Memory::LINEAR_HEAP_VADDR && vma.base < Memory::LINEAR_HEAP_VADDR_END) {
+        return RETRO_MEMDESC_SYSTEM_RAM;
+    }
+    if (vma.base >= Memory::NEW_LINEAR_HEAP_VADDR && vma.base < Memory::NEW_LINEAR_HEAP_VADDR_END) {
+        return RETRO_MEMDESC_SYSTEM_RAM;
+    }
+    if (vma.base >= Memory::VRAM_VADDR && vma.base < Memory::VRAM_VADDR_END) {
+        return RETRO_MEMDESC_VIDEO_RAM;
+    }
+
+    return 0;
 }
 
 static void setup_memory_maps() {
@@ -321,29 +356,41 @@ static void setup_memory_maps() {
     if (!process)
         return;
 
+    const auto& vma_map = process->vm_manager.vma_map;
+    size_t idx = 0;
+    bool changed = false;
+
+    for (const auto& [addr, vma] : vma_map) {
+        const uint64_t flags = get_memory_region_flags(vma);
+        if (flags == 0)
+            continue;
+
+        const CitraLibRetro::MemoryMapEntry entry{vma.base, vma.size, vma.backing_memory.GetPtr(),
+                                                  flags};
+        if (idx >= emu_instance->memory_map_snapshot.size() ||
+            emu_instance->memory_map_snapshot[idx] != entry) {
+            changed = true;
+            break;
+        }
+        ++idx;
+    }
+
+    if (!changed && idx == emu_instance->memory_map_snapshot.size()) {
+        return;
+    }
+
+    const bool had_maps = !emu_instance->memory_map_snapshot.empty();
+    emu_instance->memory_map_snapshot.clear();
+
     std::vector<retro_memory_descriptor> descs;
 
-    for (const auto& [addr, vma] : process->vm_manager.vma_map) {
-        if (vma.type != Kernel::VMAType::BackingMemory)
-            continue;
-        if (vma.size == 0 || !vma.backing_memory)
+    for (const auto& [addr, vma] : vma_map) {
+        const uint64_t flags = get_memory_region_flags(vma);
+        if (flags == 0)
             continue;
 
-        // Only expose the well-known user-accessible memory regions
-        uint64_t flags = 0;
-        if (vma.base >= Memory::HEAP_VADDR && vma.base < Memory::HEAP_VADDR_END) {
-            flags = RETRO_MEMDESC_SYSTEM_RAM;
-        } else if (vma.base >= Memory::LINEAR_HEAP_VADDR &&
-                   vma.base < Memory::LINEAR_HEAP_VADDR_END) {
-            flags = RETRO_MEMDESC_SYSTEM_RAM;
-        } else if (vma.base >= Memory::NEW_LINEAR_HEAP_VADDR &&
-                   vma.base < Memory::NEW_LINEAR_HEAP_VADDR_END) {
-            flags = RETRO_MEMDESC_SYSTEM_RAM;
-        } else if (vma.base >= Memory::VRAM_VADDR && vma.base < Memory::VRAM_VADDR_END) {
-            flags = RETRO_MEMDESC_VIDEO_RAM;
-        } else {
-            continue;
-        }
+        emu_instance->memory_map_snapshot.push_back(
+            {vma.base, vma.size, vma.backing_memory.GetPtr(), flags});
 
         retro_memory_descriptor desc = {};
         desc.flags = flags;
@@ -372,7 +419,7 @@ static void setup_memory_maps() {
         descs.push_back(desc);
     }
 
-    if (!descs.empty()) {
+    if (!descs.empty() || had_maps) {
         retro_memory_map map = {descs.data(), static_cast<unsigned>(descs.size())};
         LibRetro::SetMemoryMaps(&map);
     }
@@ -423,6 +470,7 @@ static bool do_load_game() {
             false, nullptr);
     }
 
+    emu_instance->memory_map_snapshot.clear();
     setup_memory_maps();
 
     return true;
@@ -644,6 +692,7 @@ bool retro_load_game(const struct retro_game_info* info) {
 
 void retro_unload_game() {
     LOG_DEBUG(Frontend, "Unloading game...");
+    emu_instance->memory_map_snapshot.clear();
     Core::System::GetInstance().Shutdown();
 }
 
@@ -740,7 +789,11 @@ bool retro_unserialize(const void* data, size_t size) {
 
     std::vector<u8> buffer(static_cast<const u8*>(data), static_cast<const u8*>(data) + size);
     try {
-        return system.LoadStateBuffer(std::move(buffer));
+        if (!system.LoadStateBuffer(std::move(buffer))) {
+            return false;
+        }
+        setup_memory_maps();
+        return true;
     } catch (const std::exception& e) {
         LOG_ERROR(Frontend, "Error loading state: {}", e.what());
         return false;
