@@ -72,6 +72,7 @@ void VMManager::Reset() {
     page_table->Clear();
 
     UpdatePageTableForVMA(initial_vma);
+    ++revision;
 }
 
 VMManager::VMAHandle VMManager::FindVMA(VAddr target) const {
@@ -124,6 +125,7 @@ ResultVal<VMManager::VMAHandle> VMManager::MapBackingMemory(VAddr target, Memory
     final_vma.meminfo_state = state;
     final_vma.backing_memory = memory;
     UpdatePageTableForVMA(final_vma);
+    ++revision;
 
     return MergeAdjacent(vma_handle);
 }
@@ -178,6 +180,7 @@ VMManager::VMAIter VMManager::Unmap(VMAIter vma_handle) {
     vma.backing_memory = nullptr;
 
     UpdatePageTableForVMA(vma);
+    ++revision;
 
     return MergeAdjacent(vma_handle);
 }
@@ -400,6 +403,7 @@ void VMManager::serialize(Archive& ar, const unsigned int) {
     ar & page_table;
     if (Archive::is_loading::value) {
         is_locked = true;
+        ++revision;
     }
 }
 SERIALIZE_IMPL(VMManager)
