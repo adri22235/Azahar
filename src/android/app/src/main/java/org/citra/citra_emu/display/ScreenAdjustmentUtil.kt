@@ -43,7 +43,7 @@ class ScreenAdjustmentUtil(private val context: Context, private val windowManag
                 landscapeLayoutsToCycle.toIntArray()
             } else {
                 context.resources.getIntArray(
-                    R.array.landscapeValues
+                    R.array.landscapeLayoutValues
                 )
             }
         val portraitValues = context.resources.getIntArray(R.array.portraitValues)
