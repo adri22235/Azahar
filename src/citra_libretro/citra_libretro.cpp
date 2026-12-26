@@ -51,6 +51,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/memory.h"
 #include "core/hle/kernel/process.h"
+#include "core/hle/service/cfg/cfg.h"
 #include "core/loader/loader.h"
 #include "core/memory.h"
 
@@ -512,9 +513,14 @@ static bool do_load_game() {
         return false;
     }
 
+    auto& system = Core::System::GetInstance();
+    if (auto cfg = Service::CFG::GetModule(system)) {
+        cfg->SetSystemLanguage(LibRetro::settings.language_value);
+    }
+
     u64 program_id{};
-    Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
-    Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
+    system.GetAppLoader().ReadProgramId(program_id);
+    system.GPU().ApplyPerProgramSettings(program_id);
 
     if (Settings::values.use_disk_shader_cache) {
         Core::System::GetInstance().GPU().Renderer().Rasterizer()->LoadDefaultDiskResources(
