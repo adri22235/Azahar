@@ -1,7 +1,8 @@
 // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the misc/licenses/gplv2.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
+#include <atomic>
 #include <chrono>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/regex.hpp>
@@ -66,8 +67,13 @@ public:
 
     ~LibRetroBackend() override = default;
 
+    void SetCallback(retro_log_printf_t new_callback) {
+        callback.store(new_callback, std::memory_order_release);
+    }
+
     void Write(const Entry& entry) override {
-        if (callback == nullptr) {
+        const auto cb = callback.load(std::memory_order_acquire);
+        if (cb == nullptr) {
             return;
         }
         retro_log_level log_level;
@@ -96,7 +102,7 @@ public:
         }
 
         auto str = FormatLogMessage(entry).append(1, '\n');
-        callback(log_level, str.c_str());
+        cb(log_level, str.c_str());
     }
 
     void Flush() override {}
@@ -106,7 +112,7 @@ public:
     void EnableForStacktrace() override {}
 
 private:
-    retro_log_printf_t callback = nullptr;
+    std::atomic<retro_log_printf_t> callback{nullptr};
 };
 #endif
 
@@ -276,6 +282,8 @@ public:
 #ifdef HAVE_LIBRETRO
     static void Initialize(retro_log_printf_t callback) {
         if (instance) {
+            // Frontends may reload the callback target between retro_deinit() and retro_init().
+            instance->libretro_backend.SetCallback(callback);
             LOG_WARNING(Log, "Reinitializing logging backend");
             return;
         }
