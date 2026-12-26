@@ -484,7 +484,16 @@ bool Instance::CreateDevice() {
     const bool has_index_type_uint8 =
         add_extension(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, is_moltenvk,
                       "uint8 index conversion causes memory leaks in MoltenVK");
-    const bool has_robustness2 = add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+    // g29p1 is the latest affected ARM proprietary driver tested (match major/minor so patch
+    // releases of r29p1 are included).
+    const u32 arm_version = properties.driverVersion;
+    const bool disable_null_descriptor =
+        is_arm &&
+        (VK_API_VERSION_MAJOR(arm_version) < 29 ||
+         (VK_API_VERSION_MAJOR(arm_version) == 29 && VK_API_VERSION_MINOR(arm_version) <= 1));
+    const bool has_robustness2 =
+        add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, disable_null_descriptor,
+                      "null descriptors crash the shader compiler on ARM drivers <= r29p1");
     const bool has_fragment_shader_interlock =
         add_extension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME, is_nvidia,
                       "it is broken on Nvidia drivers");
