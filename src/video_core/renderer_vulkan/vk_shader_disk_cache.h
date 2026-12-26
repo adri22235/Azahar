@@ -358,6 +358,8 @@ private:
     std::unordered_set<u64> known_vertex_programs;
 
     std::unordered_map<u64, Shader> fragment_shaders;
+    // Fragment shaders generated with non-cacheable UserConfig (not written to fs_cache)
+    std::unordered_set<u64> uncached_fragment_shaders;
     // Fragment shader of each register state, to prevent normalizing on every draw
     std::unordered_map<u64, std::pair<u64, Shader*>> reg_hash_to_fs;
 
