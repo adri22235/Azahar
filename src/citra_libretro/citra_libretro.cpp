@@ -3,6 +3,7 @@
 // Refer to the LICENSE.txt file included.
 
 #include <algorithm>
+#include <bit>
 #include <list>
 #include <numeric>
 #include <vector>
@@ -74,6 +75,10 @@ public:
     bool views_status_supported = true;
     /// The last view map the frontend rejected, logged once.
     std::vector<retro_video_view> views_rejected;
+    /// Tracks the last process / VMManager revision sent via RETRO_ENVIRONMENT_SET_MEMORY_MAPS.
+    u32 last_vm_process_id = 0;
+    u64 last_vm_revision = 0;
+    bool memory_maps_sent = false;
 };
 
 CitraLibRetro* emu_instance;
@@ -236,6 +241,8 @@ static bool SameViews(const std::vector<retro_video_view>& a,
  * Follows the frontend's video views status, and sends the view map for the
  * frame this run draws.
  */
+static void setup_memory_maps(bool force = false);
+
 static void UpdateVideoViews() {
     unsigned status = 0;
     // A frontend that doesn't know the call won't learn it while content runs.
@@ -348,6 +355,7 @@ void retro_run() {
     }
 
     UpdateVideoViews();
+    setup_memory_maps();
 
 #ifdef ENABLE_OPENGL
     if (Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::OpenGL) {
@@ -395,10 +403,18 @@ void retro_run() {
     }
 }
 
-static void setup_memory_maps() {
+static void setup_memory_maps(bool force) {
     auto process = Core::System::GetInstance().Kernel().GetCurrentProcess();
     if (!process)
         return;
+
+    const u32 process_id = process->process_id;
+    const u64 revision = process->vm_manager.GetRevision();
+    if (!force && emu_instance->memory_maps_sent &&
+        emu_instance->last_vm_process_id == process_id &&
+        emu_instance->last_vm_revision == revision) {
+        return;
+    }
 
     std::vector<retro_memory_descriptor> descs;
 
@@ -424,37 +440,40 @@ static void setup_memory_maps() {
             continue;
         }
 
-        retro_memory_descriptor desc = {};
-        desc.flags = flags;
-        desc.ptr = const_cast<u8*>(vma.backing_memory.GetPtr());
-        desc.start = vma.base;
-        desc.len = vma.size;
-
-        // select=0 requires power-of-2 len AND start aligned to len.
-        // When that doesn't hold, compute a select mask instead.
-        bool need_select = (vma.size & (vma.size - 1)) != 0;
-        if (!need_select && (vma.base & (vma.size - 1)) != 0)
-            need_select = true;
-
-        if (need_select) {
-            uint64_t np2 = 1;
-            while (np2 < vma.size)
-                np2 <<= 1;
-            if (vma.base & (np2 - 1)) {
-                LOG_WARNING(Frontend, "VMA at 0x{:08X} size 0x{:X} not aligned, skipping", vma.base,
-                            vma.size);
-                continue;
+        // Split arbitrary [base, base + size) VMAs into naturally-aligned power-of-2 chunks so
+        // select=0 maps every byte without dropping unaligned heap / linear heap allocations.
+        uint64_t offset = 0;
+        uint64_t remaining = vma.size;
+        u8* base_ptr = const_cast<u8*>(vma.backing_memory.GetPtr());
+        while (remaining > 0) {
+            const uint64_t chunk_addr = static_cast<uint64_t>(vma.base) + offset;
+            uint64_t chunk_len = std::bit_floor(remaining);
+            if (chunk_addr != 0) {
+                const uint64_t addr_align = chunk_addr & (~chunk_addr + 1);
+                if (addr_align < chunk_len) {
+                    chunk_len = addr_align;
+                }
             }
-            desc.select = ~(np2 - 1);
-        }
 
-        descs.push_back(desc);
+            retro_memory_descriptor desc = {};
+            desc.flags = flags;
+            desc.ptr = base_ptr + offset;
+            desc.start = chunk_addr;
+            desc.len = chunk_len;
+            descs.push_back(desc);
+
+            offset += chunk_len;
+            remaining -= chunk_len;
+        }
     }
 
     if (!descs.empty()) {
         retro_memory_map map = {descs.data(), static_cast<unsigned>(descs.size())};
         LibRetro::SetMemoryMaps(&map);
     }
+    emu_instance->last_vm_process_id = process_id;
+    emu_instance->last_vm_revision = revision;
+    emu_instance->memory_maps_sent = true;
 }
 
 static bool do_load_game() {
@@ -502,7 +521,7 @@ static bool do_load_game() {
             false, nullptr);
     }
 
-    setup_memory_maps();
+    setup_memory_maps(true);
 
     return true;
 }
@@ -731,6 +750,9 @@ void retro_unload_game() {
     // The frontend clears the map when content unloads.
     emu_instance->views_map_sent = false;
     emu_instance->views_rejected.clear();
+    emu_instance->last_vm_process_id = 0;
+    emu_instance->last_vm_revision = 0;
+    emu_instance->memory_maps_sent = false;
 }
 
 unsigned retro_get_region() {
