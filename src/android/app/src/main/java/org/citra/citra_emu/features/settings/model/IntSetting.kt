@@ -82,7 +82,7 @@ enum class IntSetting(
         0
     ),
     ORIENTATION_OPTION(SettingKeys.screen_orientation(), CitraSettings.SECTION_LAYOUT, 2),
-    TURBO_LIMIT(SettingKeys.turbo_limit(), CitraSettings.SECTION_CORE, 200),
+    TURBO_LIMIT(SettingKeys.turbo_limit(), CitraSettings.SECTION_RENDERER, 200),
     PERFORMANCE_OVERLAY_POSITION(
         SettingKeys.performance_overlay_position(),
         CitraSettings.SECTION_LAYOUT,

@@ -209,7 +209,7 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 )") DECLARE_KEY(frame_limit) BOOST_HANA_STRING(R"(
 
 # Alternative frame limit which can be triggered by the user
-# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
+# 1 - 9999: Speed limit as a percentage of target game speed. 200 (default)
 )") DECLARE_KEY(turbo_limit) BOOST_HANA_STRING(R"(
 
 # The clear color for the renderer. What shows up on the sides of the bottom screen.
